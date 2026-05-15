@@ -101,52 +101,65 @@ class _StartersSelectionScreenState
     };
   }
 
-  // FALLO 1: Descarga y sincronización automática si hay internet
+ // FALLO 1: Diferenciar entre Editar (Swap) y Crear + Anti-Deadlock
   Future<void> _refreshRosters() async {
     final dbBase = ref.read(databaseProvider);
     final api = ref.read(apiServiceProvider);
 
-    // Intentar subir pendientes a la nube si hay internet
     try {
       final pending = await (dbBase.select(dbBase.players)..where((p) => p.isSynced.equals(false))).get();
+      
+      // --- TRUCO ANTI-DEADLOCK ---
       for (var p in pending) {
-        final realId = await api.addPlayer(p.teamId, p.name, p.defaultNumber);
-        await dbBase.transaction(() async {
-           // Actualizar localmente con ID real y marcar como sincronizado
-           await (dbBase.update(dbBase.players)..where((tbl) => tbl.id.equals(p.id))).write(
-             db.PlayersCompanion(id: drift.Value(realId.toString()), isSynced: const drift.Value(true))
-           );
-        });
+        final isExistingPlayer = (int.tryParse(p.id) ?? 0) > 0;
+        if (isExistingPlayer) {
+           try { await api.updatePlayer(p.id, p.teamId, p.name, p.defaultNumber + 1000); } catch (_) {}
+        }
+      }
+
+      // --- SUBIDA FINAL ---
+      for (var p in pending) {
+        final isExistingPlayer = (int.tryParse(p.id) ?? 0) > 0;
+
+        if (isExistingPlayer) {
+          // Edición o Swap de un jugador existente
+          final success = await api.updatePlayer(p.id, p.teamId, p.name, p.defaultNumber);
+          if (success) {
+            await (dbBase.update(dbBase.players)..where((tbl) => tbl.id.equals(p.id))).write(
+              const db.PlayersCompanion(isSynced: drift.Value(true))
+            );
+          }
+        } else {
+          // Jugador totalmente nuevo creado offline
+          final realId = await api.addPlayer(p.teamId, p.name, p.defaultNumber);
+          await dbBase.transaction(() async {
+             await (dbBase.update(dbBase.players)..where((tbl) => tbl.id.equals(p.id))).write(
+               db.PlayersCompanion(id: drift.Value(realId.toString()), isSynced: const drift.Value(true))
+             );
+             await (dbBase.update(dbBase.gameEvents)..where((e) => e.playerId.equals(p.id))).write(
+               db.GameEventsCompanion(playerId: drift.Value(realId.toString()))
+             );
+          });
+        }
       }
     } catch (e) {
-      debugPrint("Sincronización en segundo plano falló (Modo Offline activo): $e");
+      debugPrint("Sincronización falló: $e");
     }
 
-    // Recargar listas de la base de datos local
     final playersA = await (dbBase.select(dbBase.players)..where((p) => p.teamId.equals(widget.teamA.id))).get();
     final playersB = await (dbBase.select(dbBase.players)..where((p) => p.teamId.equals(widget.teamB.id))).get();
 
     setState(() {
-      _orderedRosterA = playersA.map((p) => catalog.Player(
-        id: int.tryParse(p.id) ?? -1,
-        name: p.name,
-        teamId: p.teamId,
-        defaultNumber: p.defaultNumber,
-      )).toList();
-      
-      _orderedRosterB = playersB.map((p) => catalog.Player(
-        id: int.tryParse(p.id) ?? -1,
-        name: p.name,
-        teamId: p.teamId,
-        defaultNumber: p.defaultNumber,
-      )).toList();
+      _orderedRosterA = playersA.map((p) => catalog.Player(id: int.tryParse(p.id) ?? -1, name: p.name, teamId: p.teamId, defaultNumber: p.defaultNumber)).toList();
+      _orderedRosterB = playersB.map((p) => catalog.Player(id: int.tryParse(p.id) ?? -1, name: p.name, teamId: p.teamId, defaultNumber: p.defaultNumber)).toList();
       _sortRosters();
     });
   }
 
-  void _showAddPlayerDialog(bool isTeamA) {
-    final nameController = TextEditingController();
-    final numberController = TextEditingController();
+  void _showPlayerFormDialog(bool isTeamA, {catalog.Player? playerToEdit}) {
+    final isEditing = playerToEdit != null;
+    final nameController = TextEditingController(text: playerToEdit?.name ?? "");
+    final numberController = TextEditingController(text: playerToEdit?.defaultNumber.toString() ?? "");
     final teamId = isTeamA ? widget.teamA.id : widget.teamB.id;
     final currentRoster = isTeamA ? _orderedRosterA : _orderedRosterB;
 
@@ -155,8 +168,10 @@ class _StartersSelectionScreenState
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFF1A1F2B),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text("Nuevo Jugador - ${isTeamA ? 'Local' : 'Visita'}", 
-                   style: const TextStyle(color: Colors.white, fontSize: 18)),
+        title: Text(
+          isEditing ? "Editar Jugador" : "Nuevo Jugador - ${isTeamA ? 'Local' : 'Visita'}", 
+          style: const TextStyle(color: Colors.white, fontSize: 18)
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -185,33 +200,72 @@ class _StartersSelectionScreenState
 
               if (name.isEmpty || number == -1) return;
 
-              // FALLO 3: Validar que no se repita el número
-              final exists = currentRoster.any((p) => p.defaultNumber == number);
-              if (exists) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text("El número $number ya está asignado en este equipo."))
-                );
-                return;
-              }
-              
               final dbBase = ref.read(databaseProvider);
-              // Generamos un ID negativo temporal 100% numérico para evitar pantallas negras
-              final tempId = (-DateTime.now().millisecondsSinceEpoch).toString();
+              
+              // =================================================================
+              // LÓGICA DE SWAP EN SELECCIÓN DE TITULARES
+              // =================================================================
+              final duplicates = currentRoster.where((p) => p.defaultNumber == number && p.id != playerToEdit?.id);
+              
+              if (duplicates.isNotEmpty) {
+                final duplicatePlayer = duplicates.first;
+                final numberForDuplicate = isEditing ? playerToEdit!.defaultNumber : 0;
+                
+                final confirmSwap = await showDialog<bool>(
+                  context: context,
+                  builder: (swapCtx) => AlertDialog(
+                    backgroundColor: const Color(0xFF1E2432),
+                    title: const Text("🔄 Número Ocupado", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    content: Text(
+                      "El jugador ${duplicatePlayer.name} ya usa el número $number.\n\n"
+                      "¿Deseas quitárselo${isEditing ? ' e intercambiar sus números' : ' y asignarle el 0'}?",
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(swapCtx, false), child: const Text("Cancelar")),
+                      FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: Colors.blueAccent),
+                        onPressed: () => Navigator.pop(swapCtx, true),
+                        child: const Text("Sí, Intercambiar", style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                );
 
-              await dbBase.into(dbBase.players).insert(
-                db.PlayersCompanion.insert(
-                  id: drift.Value(tempId),
-                  name: name,
-                  teamId: teamId, 
-                  defaultNumber: drift.Value(number),
-                  isSynced: const drift.Value(false),
-                )
-              );
+                if (confirmSwap != true) return;
 
-              await _refreshRosters();
+                // Aplicar el swap en la base de datos (Queda offline pending de subir)
+                await (dbBase.update(dbBase.players)..where((p) => p.id.equals(duplicatePlayer.id.toString()))).write(
+                  db.PlayersCompanion(defaultNumber: drift.Value(numberForDuplicate), isSynced: const drift.Value(false))
+                );
+              }
+
+              // =================================================================
+              // GUARDAR AL JUGADOR PRINCIPAL
+              // =================================================================
+              if (isEditing) {
+                // Actualizar
+                await (dbBase.update(dbBase.players)..where((p) => p.id.equals(playerToEdit.id.toString()))).write(
+                  db.PlayersCompanion(name: drift.Value(name), defaultNumber: drift.Value(number), isSynced: const drift.Value(false))
+                );
+              } else {
+                // Crear Nuevo
+                final tempId = (-DateTime.now().millisecondsSinceEpoch).toString();
+                await dbBase.into(dbBase.players).insert(
+                  db.PlayersCompanion.insert(
+                    id: drift.Value(tempId),
+                    name: name,
+                    teamId: teamId, 
+                    defaultNumber: drift.Value(number),
+                    isSynced: const drift.Value(false),
+                  )
+                );
+              }
+
+              await _refreshRosters(); // Esto recargará y aplicará los cambios visualmente
               if (context.mounted) Navigator.pop(context);
             },
-            child: const Text("Guardar", style: TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
+            child: Text(isEditing ? "Actualizar" : "Guardar", style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -286,7 +340,7 @@ class _StartersSelectionScreenState
         children: [
           Flexible(child: Text(name.toUpperCase(), textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11))),
           const SizedBox(width: 4),
-          IconButton(icon: const Icon(Icons.person_add_alt_1, size: 18), onPressed: () => _showAddPlayerDialog(isTeamA)),
+          IconButton(icon: const Icon(Icons.person_add_alt_1, size: 18), onPressed: () => _showPlayerFormDialog(isTeamA)),
         ],
       ),
     );
@@ -358,26 +412,37 @@ class _StartersSelectionScreenState
                 
                 const SizedBox(width: 12),
                 
-                // NOMBRE DEL JUGADOR
+                // NOMBRE DEL JUGADOR Y BOTÓN DE EDICIÓN
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  child: Row(
                     children: [
-                      Text(
-                        player.name, 
-                        style: TextStyle(
-                          color: isSelected ? Colors.white : Colors.white70, 
-                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                          fontSize: 14,
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              player.name, 
+                              style: TextStyle(
+                                color: isSelected ? Colors.white : Colors.white70, 
+                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                fontSize: 14,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            if (isCaptain) 
+                              Text(
+                                "CAPITÁN", 
+                                style: TextStyle(color: Colors.amber.shade300, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2)
+                              ),
+                          ],
                         ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
                       ),
-                      if (isCaptain) 
-                        Text(
-                          "CAPITÁN", 
-                          style: TextStyle(color: Colors.amber.shade300, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2)
-                        ),
+                      // Botón de Edición
+                      IconButton(
+                        icon: const Icon(Icons.edit, color: Colors.white30, size: 20),
+                        onPressed: () => _showPlayerFormDialog(isTeamA, playerToEdit: player),
+                      ),
                     ],
                   ),
                 ),

@@ -49,6 +49,8 @@ dependencies:
   web_socket_channel: ^2.4.0    # Para que la tablet reciba los datos
   network_info_plus: ^5.0.0     # Para obtener la IP de tu Zona Wi-Fi
   flutter_presentation_display: ^2.0.6 # Para detectar pantallas por cable o AnyCast.
+  drift_db_viewer: ^2.1.0
+  share_plus: ^10.0.0
 
 
 dev_dependencies:

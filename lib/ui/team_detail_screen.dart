@@ -278,10 +278,7 @@ class TeamDetailScreen extends ConsumerWidget {
             const SizedBox(width: 10),
             Text(
               isEditing ? "Editar Jugador" : "Registrar Jugador",
-              style: const TextStyle(
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
+              style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
             ),
           ],
         ),
@@ -291,19 +288,14 @@ class TeamDetailScreen extends ConsumerWidget {
             TextField(
               controller: nameCtrl,
               style: const TextStyle(color: Colors.white),
+              textCapitalization: TextCapitalization.characters,
               decoration: InputDecoration(
                 labelText: "Nombre Completo",
                 labelStyle: const TextStyle(color: Colors.white54),
                 filled: true,
                 fillColor: Colors.black26,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: Colors.orangeAccent),
-                ),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Colors.orangeAccent)),
                 prefixIcon: const Icon(Icons.person, color: Colors.white54),
               ),
             ),
@@ -311,25 +303,16 @@ class TeamDetailScreen extends ConsumerWidget {
             TextField(
               controller: numberCtrl,
               style: const TextStyle(color: Colors.white),
+              keyboardType: TextInputType.number,
               decoration: InputDecoration(
                 labelText: "Número (#)",
                 labelStyle: const TextStyle(color: Colors.white54),
                 filled: true,
                 fillColor: Colors.black26,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: BorderSide.none,
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(10),
-                  borderSide: const BorderSide(color: Colors.orangeAccent),
-                ),
-                prefixIcon: const Icon(
-                  Icons.format_list_numbered,
-                  color: Colors.white54,
-                ),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide.none),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Colors.orangeAccent)),
+                prefixIcon: const Icon(Icons.format_list_numbered, color: Colors.white54),
               ),
-              keyboardType: TextInputType.number,
             ),
           ],
         ),
@@ -342,151 +325,147 @@ class TeamDetailScreen extends ConsumerWidget {
             style: ElevatedButton.styleFrom(
               backgroundColor: Colors.orange.shade600,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
             onPressed: () async {
               if (nameCtrl.text.trim().isEmpty) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text("⚠️ El nombre es obligatorio")),
-                );
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("⚠️ El nombre es obligatorio")));
                 return;
               }
+              
               final db = ref.read(di.databaseProvider);
               final api = ref.read(di.apiServiceProvider);
               final playerNum = int.tryParse(numberCtrl.text) ?? 0;
-              final currentPlayers =
-                  ref.read(teamPlayersStreamProvider(teamIdInt)).value ?? [];
-              final isDuplicate = currentPlayers.any(
-                (p) => p.defaultNumber == playerNum && p.id != playerToEdit?.id,
-              );
-
-              if (isDuplicate) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
+              final currentPlayers = ref.read(teamPlayersStreamProvider(teamIdInt)).value ?? [];
+              
+              // =================================================================
+              // LÓGICA DE SWAP (INTERCAMBIO)
+              // =================================================================
+              final duplicates = currentPlayers.where((p) => p.defaultNumber == playerNum && p.id != playerToEdit?.id);
+              
+              if (duplicates.isNotEmpty) {
+                final duplicatePlayer = duplicates.first;
+                final numberForDuplicate = isEditing ? playerToEdit!.defaultNumber : 0; // Si es nuevo, le damos 0 al otro
+                
+                final confirmSwap = await showDialog<bool>(
+                  context: context,
+                  builder: (swapCtx) => AlertDialog(
+                    backgroundColor: const Color(0xFF1E2432),
+                    title: const Text("🔄 Número Ocupado", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                     content: Text(
-                      "⚠️ El número #$playerNum ya está ocupado en este equipo.",
+                      "El jugador ${duplicatePlayer.name} ya usa el número $playerNum.\n\n"
+                      "¿Deseas quitárselo${isEditing ? ' e intercambiar sus números' : ' y asignarle el 0'}?",
+                      style: const TextStyle(color: Colors.white70),
                     ),
-                    backgroundColor: Colors.redAccent,
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(swapCtx, false), child: const Text("Cancelar")),
+                      FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: Colors.blueAccent),
+                        onPressed: () => Navigator.pop(swapCtx, true),
+                        child: const Text("Sí, Intercambiar", style: TextStyle(fontWeight: FontWeight.bold)),
+                      ),
+                    ],
                   ),
                 );
-                return;
+
+                if (confirmSwap != true) return; // Si no confirma, no hacemos nada
+
+                // 1. Ejecutar el cambio en el jugador duplicado primero
+                bool syncSuccessDup = false;
+                final isRealDupId = (int.tryParse(duplicatePlayer.id) ?? 0) > 0;
+                
+                if (isRealDupId && !isTeamLocal) {
+                  try {
+                    // --- TRUCO ANTI-DEADLOCK ONLINE ---
+                    // Movemos al jugador original al #9999 para que PHP no bloquee al duplicado
+                    if (isEditing) {
+                        await api.updatePlayer(playerToEdit.id, teamIdInt, playerToEdit.name, 9999);
+                    }
+                    syncSuccessDup = await api.updatePlayer(duplicatePlayer.id, teamIdInt, duplicatePlayer.name, numberForDuplicate);
+                  } catch (_) {}
+                }
+                
+                await (db.update(db.players)..where((p) => p.id.equals(duplicatePlayer.id.toString()))).write(
+                  db_app.PlayersCompanion(
+                    defaultNumber: drift.Value(numberForDuplicate),
+                    isSynced: drift.Value(syncSuccessDup),
+                  )
+                );
               }
 
+              // =================================================================
+              // GUARDADO DEL JUGADOR PRINCIPAL
+              // =================================================================
               try {
                 if (isEditing) {
                   final isRealId = (int.tryParse(playerToEdit.id) ?? 0) > 0;
                   bool syncSuccess = false;
 
                   if (isRealId && !isTeamLocal) {
-                    syncSuccess = await api.updatePlayer(
-                      playerToEdit.id,
-                      teamIdInt,
-                      nameCtrl.text,
-                      playerNum,
-                    );
+                    syncSuccess = await api.updatePlayer(playerToEdit.id, teamIdInt, nameCtrl.text, playerNum);
                   }
 
-                  await (db.update(
-                    db.players,
-                  )..where((t) => t.id.equals(playerToEdit.id))).write(
+                  await (db.update(db.players)..where((t) => t.id.equals(playerToEdit.id))).write(
                     db_app.PlayersCompanion(
                       name: drift.Value(nameCtrl.text),
                       defaultNumber: drift.Value(playerNum),
                       isSynced: drift.Value(syncSuccess),
                     ),
                   );
+                  
                   if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          syncSuccess
-                              ? "✅ Jugador actualizado en la nube"
-                              : "💾 Editado localmente (Pendiente de subir)",
-                        ),
-                        backgroundColor: syncSuccess
-                            ? Colors.green
-                            : Colors.orange,
-                      ),
-                    );
+                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                      content: Text(syncSuccess ? "✅ Jugador actualizado en la nube" : "💾 Editado localmente (Pendiente de subir)"),
+                      backgroundColor: syncSuccess ? Colors.green : Colors.orange,
+                    ));
                   }
                 } else {
-                  try {
-                    // REGLA DE ORO: Si el equipo es local, forzar offline al jugador. MySQL no aceptará un team_id negativo.
-                    if (isTeamLocal) {
-                      throw Exception(
-                        "Equipo padre es local. Forzando cascada offline.",
-                      );
-                    }
-
-                    final newId = await api.addPlayer(
-                      teamIdInt,
-                      nameCtrl.text,
-                      playerNum,
-                    );
-                    await db
-                        .into(db.players)
-                        .insert(
-                          db_app.PlayersCompanion.insert(
-                            id: drift.Value(newId.toString()),
-                            teamId: teamIdInt,
-                            name: nameCtrl.text,
-                            defaultNumber: drift.Value(playerNum),
-                            active: const drift.Value(true),
-                            isSynced: const drift.Value(true),
-                          ),
-                          mode: drift.InsertMode.insertOrReplace,
-                        );
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text("✅ Jugador agregado"),
-                          backgroundColor: Colors.green,
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    final tempId = (-DateTime.now().millisecondsSinceEpoch)
-                        .toString();
-                    await db
-                        .into(db.players)
-                        .insert(
-                          db_app.PlayersCompanion.insert(
-                            id: drift.Value(tempId),
-                            teamId: teamIdInt,
-                            name: nameCtrl.text,
-                            defaultNumber: drift.Value(playerNum),
-                            active: const drift.Value(true),
-                            isSynced: const drift.Value(false),
-                          ),
-                        );
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            "💾 Sin conexión. Guardado localmente.",
-                          ),
-                          backgroundColor: Colors.orange,
-                        ),
-                      );
-                    }
+                  if (isTeamLocal) {
+                    throw Exception("Equipo padre es local. Forzando cascada offline.");
                   }
+
+                  final newId = await api.addPlayer(teamIdInt, nameCtrl.text, playerNum);
+                  await db.into(db.players).insert(
+                    db_app.PlayersCompanion.insert(
+                      id: drift.Value(newId.toString()),
+                      teamId: teamIdInt,
+                      name: nameCtrl.text,
+                      defaultNumber: drift.Value(playerNum),
+                      active: const drift.Value(true),
+                      isSynced: const drift.Value(true),
+                    ),
+                    mode: drift.InsertMode.insertOrReplace,
+                  );
+                  
+                  if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("✅ Jugador agregado"), backgroundColor: Colors.green));
                 }
+                
                 if (context.mounted) Navigator.pop(ctx);
+                
               } catch (e) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text("❌ Error: $e"),
-                    backgroundColor: Colors.red,
-                  ),
-                );
+                if (!isEditing) {
+                  // Creación Offline
+                  final tempId = (-DateTime.now().millisecondsSinceEpoch).toString();
+                  await db.into(db.players).insert(
+                    db_app.PlayersCompanion.insert(
+                      id: drift.Value(tempId),
+                      teamId: teamIdInt,
+                      name: nameCtrl.text,
+                      defaultNumber: drift.Value(playerNum),
+                      active: const drift.Value(true),
+                      isSynced: const drift.Value(false),
+                    ),
+                  );
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("💾 Sin conexión. Guardado localmente."), backgroundColor: Colors.orange));
+                    Navigator.pop(ctx);
+                  }
+                } else {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("❌ Error: $e"), backgroundColor: Colors.red));
+                }
               }
             },
-            child: Text(
-              isEditing ? "Actualizar" : "Guardar",
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
+            child: Text(isEditing ? "Actualizar" : "Guardar", style: const TextStyle(fontWeight: FontWeight.bold)),
           ),
         ],
       ),

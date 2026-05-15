@@ -21,6 +21,11 @@ import 'team_management_screen.dart';
 import '../ui/widgets/glass_dashboard_card.dart';
 import '../ui/widgets/app_background.dart';
 
+import 'package:drift_db_viewer/drift_db_viewer.dart';
+import 'package:share_plus/share_plus.dart';
+// <--- ESTE RECONOCE EL XFile
+import 'dart:convert';
+
 class HomeMenuScreen extends ConsumerStatefulWidget {
   const HomeMenuScreen({super.key});
 
@@ -582,6 +587,27 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
                                   color: Colors.greenAccent,
                                   onTap: () => _uploadPendingData(),
                                 ),
+                              /*  GlassDashboardCard(
+                                    title: "Ver SQLite Local",
+                                    icon: Icons.storage,
+                                    color: Colors.redAccent,
+                                    onTap: () {
+                                      // Obtenemos la instancia de la base de datos
+                                      final db = ref.read(databaseProvider);
+                                      // Navegamos al visor mágico
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (context) => DriftDbViewer(db),
+                                        ),
+                                      );
+                                    },
+                                  ),*/
+                                  GlassDashboardCard(
+                                    title: "Rescatar Partido",
+                                    icon: Icons.bug_report,
+                                    color: Colors.orangeAccent,
+                                    onTap: () => _showRescueMatchPicker(),
+                                  ),
                                 ],
                                 
                               ],
@@ -1198,6 +1224,19 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
 
       // Subir jugadores
       final pendingPlayers = await (db.select(db.players)..where((tbl) => tbl.isSynced.equals(false))).get();
+
+      // ====================================================================
+      // TRUCO ANTI-DEADLOCK: Mover a números temporales en la nube (+1000)
+      // ====================================================================
+      for (var player in pendingPlayers) {
+        final isExistingPlayer = (int.tryParse(player.id) ?? 0) > 0;
+        if (isExistingPlayer) {
+          try {
+            await api.updatePlayer(player.id, player.teamId, player.name, player.defaultNumber + 1000);
+          } catch (_) {} // Ignoramos errores aquí, es solo un despeje
+        }
+      }
+
       for (var player in pendingPlayers) {
         try {
           final isExistingPlayer = (int.tryParse(player.id) ?? 0) > 0;
@@ -1570,6 +1609,251 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
         );
       }
     }
+  }
+
+  Future<void> exportMatchToJSON(String matchId) async {
+    final db = ref.read(databaseProvider);
+    
+    // 1. Buscamos el partido base y el fixture
+    final match = await (db.select(db.matches)
+      ..where((t) => t.id.equals(matchId))
+      ..where((t) => t.isSynced.equals(false)))
+    .getSingle();
+    final fixtureRow = match.fixtureId != null 
+        ? await (db.select(db.fixtures)..where((f) => f.id.equals(match.fixtureId!))).getSingleOrNull() 
+        : null;
+
+    // =================================================================
+    // 2. OBTENER EVENTOS (Con JOIN para sacar nombres, números y lados)
+    // =================================================================
+    final query = db.select(db.gameEvents).join([
+      drift.leftOuterJoin(
+        db.matchRosters,
+        db.matchRosters.matchId.equalsExp(db.gameEvents.matchId) &
+            db.matchRosters.playerId.equalsExp(db.gameEvents.playerId),
+      ),
+      drift.leftOuterJoin(
+        db.players,
+        db.players.id.equalsExp(db.gameEvents.playerId),
+      ),
+    ]);
+    query.where(db.gameEvents.matchId.equals(match.id));
+    final rows = await query.get();
+    
+    int runningScoreA = 0;
+    int runningScoreB = 0;
+    
+    final eventsList = rows.map((row) {
+      final event = row.readTable(db.gameEvents);
+      final roster = row.readTableOrNull(db.matchRosters);
+      final player = row.readTableOrNull(db.players);
+      
+      String rawType = event.type;
+      String teamSide = roster?.teamSide ?? 'A';
+      if (rawType.endsWith('_A')) {
+        teamSide = 'A';
+        rawType = rawType.replaceAll('_A', '');
+      } else if (rawType.endsWith('_B')) {
+        teamSide = 'B';
+        rawType = rawType.replaceAll('_B', '');
+      }
+      
+      int points = 0;
+      if (rawType == 'POINT_1' || rawType == 'FREE_THROW') points = 1;
+      if (rawType == 'POINT_2') points = 2;
+      if (rawType == 'POINT_3') points = 3;
+      
+      bool isTeamA = teamSide == 'A';
+      if (points > 0) {
+        if (isTeamA) {
+          runningScoreA += points;
+        } else {
+          runningScoreB += points;
+        }
+      }
+      final currentScore = isTeamA ? runningScoreA : runningScoreB;
+      
+      // Manejo seguro del ID del jugador (Detectar negativos)
+      int? pId;
+      if (event.playerId != null && event.playerId!.isNotEmpty && event.playerId != '-1') {
+        pId = int.tryParse(event.playerId!);
+      }
+
+      return {
+        "period": event.period,
+        "team_side": teamSide,
+        "player_name": player?.name ?? '',
+        "player_id": pId, // Mandará el número negativo si es offline, para que lo cambies manual en Postman
+        "player_number": roster?.jerseyNumber ?? 0,
+        "points_scored": points,
+        "score_after": currentScore,
+        "type": rawType,
+      };
+    }).toList();
+
+    // =================================================================
+    // 3. OBTENER ROSTERS (Listas de jugadores del partido)
+    // =================================================================
+    final rosterRows = await (db.select(db.matchRosters)..where((r) => r.matchId.equals(match.id))).get();
+    final rostersList = rosterRows.map((r) {
+      final pIdInt = int.tryParse(r.playerId) ?? 0;
+      bool hasPlayed = eventsList.any((event) => event["player_id"] == pIdInt);
+      return {
+        "player_id": pIdInt,
+        "team_side": r.teamSide,
+        "jersey_number": r.jerseyNumber,
+        "is_captain": r.isCaptain ? 1 : 0,
+        "played": hasPlayed ? 1 : 0
+      };
+    }).toList();
+
+    // Formatear Fecha
+    String formattedDate = "";
+    if (match.matchDate != null) {
+      final d = match.matchDate!;
+      formattedDate = "${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}:${d.second.toString().padLeft(2, '0')}";
+    }
+
+    // =================================================================
+    // 4. ESTRUCTURA MAESTRA (Idéntica a la que pide tu API)
+    // =================================================================
+    final Map<String, dynamic> exportData = {
+      "match_id": match.id,
+      "fixture_id": fixtureRow?.id,
+      "tournament_id": match.tournamentId,
+      "venue_id": match.venueId,
+      "team_a_id": match.teamAId,
+      "team_b_id": match.teamBId,
+      "team_a_name": match.teamAName,
+      "team_b_name": match.teamBName,
+      "score_a": match.scoreA,
+      "score_b": match.scoreB,
+      "current_period": 4, 
+      "time_left": "00:00",
+      "main_referee": match.mainReferee,
+      "aux_referee": match.auxReferee,
+      "scorekeeper": match.scorekeeper,
+      "forfeit_status": "NONE",
+      "observaciones": "",
+      "match_date": formattedDate,
+      "signature_base64": match.signatureData,
+      "status": match.status,
+      "events": eventsList,
+      "rosters": rostersList,
+    };
+
+    // Convertimos a String para el portapapeles
+    String jsonString = jsonEncode(exportData);
+    
+    // =================================================================
+    // 5. MANEJO DEL PDF Y ENVÍO POR SHARE (Solución Doble Archivo)
+    // =================================================================
+    String? pdfPath = match.matchReportPath;
+    bool pdfExists = false;
+    
+    if (pdfPath != null && pdfPath.isNotEmpty) {
+      pdfExists = await File(pdfPath).exists();
+    }
+
+    // 1. Convertir el texto JSON en un archivo físico (.txt) temporal
+    final tempDir = Directory.systemTemp;
+    final jsonFile = File('${tempDir.path}/json_rescate_${match.id}.txt');
+    await jsonFile.writeAsString(jsonString);
+
+    if (pdfExists) {
+      // 2A. Compartimos AMBOS archivos: El PDF y el TXT
+      await Share.shareXFiles(
+        [
+          XFile(pdfPath!), 
+          XFile(jsonFile.path) // Mandamos el archivo físico del JSON
+        ], 
+        subject: 'Rescate Partido ${match.teamAName} vs ${match.teamBName}',
+        text: 'Adjunto PDF del acta y archivo TXT con los datos JSON.',
+      );
+    } else {
+      // 2B. Si no hay PDF, mandamos de todos modos el archivo TXT
+      await Share.shareXFiles(
+        [XFile(jsonFile.path)], 
+        subject: 'Rescate Partido (Sin PDF) ${match.teamAName} vs ${match.teamBName}',
+        text: 'Este partido no tiene PDF generado. Adjunto el archivo TXT con el JSON.',
+      );
+    }
+  }
+
+  // --- NUEVO: MENÚ DE RESCATE DE PARTIDOS ATASCADOS ---
+  void _showRescueMatchPicker() async {
+    final db = ref.read(databaseProvider);
+    
+    // Buscamos SOLO los partidos que NO se han podido subir a la nube
+    final pendingMatches = await (db.select(db.matches)..where((m) => m.isSynced.equals(false))).get();
+
+    if (!mounted) return;
+
+    if (pendingMatches.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Row(
+            children: [
+              Icon(Icons.check_circle, color: Colors.white),
+              SizedBox(width: 10),
+              Text("No hay partidos atascados.", style: TextStyle(fontWeight: FontWeight.bold)),
+            ],
+          ),
+          backgroundColor: Colors.green.shade700,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: BoxDecoration(
+          color: const Color(0xFF1E2432).withOpacity(0.95),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border.all(color: Colors.white12),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              margin: const EdgeInsets.only(top: 12, bottom: 8),
+              width: 40, height: 5,
+              decoration: BoxDecoration(color: Colors.white30, borderRadius: BorderRadius.circular(10)),
+            ),
+            const Padding(
+              padding: EdgeInsets.all(16.0),
+              child: Text("Rescatar Partido (Exportar JSON)", 
+                style: TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold)),
+            ),
+            const Divider(color: Colors.white12, height: 1),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: pendingMatches.length,
+                itemBuilder: (context, index) {
+                  final match = pendingMatches[index];
+                  return ListTile(
+                    leading: const Icon(Icons.bug_report, color: Colors.redAccent),
+                    title: Text("${match.teamAName} vs ${match.teamBName}", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    subtitle: Text("ID: ${match.id}", style: const TextStyle(color: Colors.white54, fontSize: 12)),
+                    trailing: const Icon(Icons.share, color: Colors.orangeAccent),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      // AQUÍ ES DONDE MANDAMOS A LLAMAR TU FUNCIÓN
+                      exportMatchToJSON(match.id); 
+                    },
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 20),
+          ],
+        ),
+      ),
+    );
   }
 
   void _confirmSyncData(String syncId, String name) {
