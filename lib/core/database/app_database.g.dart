@@ -1838,6 +1838,17 @@ class $PlayersTable extends Players with TableInfo<$PlayersTable, Player> {
     ),
     defaultValue: const Constant(true),
   );
+  static const VerificationMeta _photoUrlMeta = const VerificationMeta(
+    'photoUrl',
+  );
+  @override
+  late final GeneratedColumn<String> photoUrl = GeneratedColumn<String>(
+    'photo_url',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -1848,6 +1859,7 @@ class $PlayersTable extends Players with TableInfo<$PlayersTable, Player> {
     teamId,
     defaultNumber,
     active,
+    photoUrl,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1913,6 +1925,12 @@ class $PlayersTable extends Players with TableInfo<$PlayersTable, Player> {
         active.isAcceptableOrUnknown(data['active']!, _activeMeta),
       );
     }
+    if (data.containsKey('photo_url')) {
+      context.handle(
+        _photoUrlMeta,
+        photoUrl.isAcceptableOrUnknown(data['photo_url']!, _photoUrlMeta),
+      );
+    }
     return context;
   }
 
@@ -1954,6 +1972,10 @@ class $PlayersTable extends Players with TableInfo<$PlayersTable, Player> {
         DriftSqlType.bool,
         data['${effectivePrefix}active'],
       )!,
+      photoUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}photo_url'],
+      ),
     );
   }
 
@@ -1972,6 +1994,7 @@ class Player extends DataClass implements Insertable<Player> {
   final int teamId;
   final int defaultNumber;
   final bool active;
+  final String? photoUrl;
   const Player({
     required this.id,
     required this.createdAt,
@@ -1981,6 +2004,7 @@ class Player extends DataClass implements Insertable<Player> {
     required this.teamId,
     required this.defaultNumber,
     required this.active,
+    this.photoUrl,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1995,6 +2019,9 @@ class Player extends DataClass implements Insertable<Player> {
     map['team_id'] = Variable<int>(teamId);
     map['default_number'] = Variable<int>(defaultNumber);
     map['active'] = Variable<bool>(active);
+    if (!nullToAbsent || photoUrl != null) {
+      map['photo_url'] = Variable<String>(photoUrl);
+    }
     return map;
   }
 
@@ -2010,6 +2037,9 @@ class Player extends DataClass implements Insertable<Player> {
       teamId: Value(teamId),
       defaultNumber: Value(defaultNumber),
       active: Value(active),
+      photoUrl: photoUrl == null && nullToAbsent
+          ? const Value.absent()
+          : Value(photoUrl),
     );
   }
 
@@ -2027,6 +2057,7 @@ class Player extends DataClass implements Insertable<Player> {
       teamId: serializer.fromJson<int>(json['teamId']),
       defaultNumber: serializer.fromJson<int>(json['defaultNumber']),
       active: serializer.fromJson<bool>(json['active']),
+      photoUrl: serializer.fromJson<String?>(json['photoUrl']),
     );
   }
   @override
@@ -2041,6 +2072,7 @@ class Player extends DataClass implements Insertable<Player> {
       'teamId': serializer.toJson<int>(teamId),
       'defaultNumber': serializer.toJson<int>(defaultNumber),
       'active': serializer.toJson<bool>(active),
+      'photoUrl': serializer.toJson<String?>(photoUrl),
     };
   }
 
@@ -2053,6 +2085,7 @@ class Player extends DataClass implements Insertable<Player> {
     int? teamId,
     int? defaultNumber,
     bool? active,
+    Value<String?> photoUrl = const Value.absent(),
   }) => Player(
     id: id ?? this.id,
     createdAt: createdAt ?? this.createdAt,
@@ -2062,6 +2095,7 @@ class Player extends DataClass implements Insertable<Player> {
     teamId: teamId ?? this.teamId,
     defaultNumber: defaultNumber ?? this.defaultNumber,
     active: active ?? this.active,
+    photoUrl: photoUrl.present ? photoUrl.value : this.photoUrl,
   );
   Player copyWithCompanion(PlayersCompanion data) {
     return Player(
@@ -2075,6 +2109,7 @@ class Player extends DataClass implements Insertable<Player> {
           ? data.defaultNumber.value
           : this.defaultNumber,
       active: data.active.present ? data.active.value : this.active,
+      photoUrl: data.photoUrl.present ? data.photoUrl.value : this.photoUrl,
     );
   }
 
@@ -2088,7 +2123,8 @@ class Player extends DataClass implements Insertable<Player> {
           ..write('name: $name, ')
           ..write('teamId: $teamId, ')
           ..write('defaultNumber: $defaultNumber, ')
-          ..write('active: $active')
+          ..write('active: $active, ')
+          ..write('photoUrl: $photoUrl')
           ..write(')'))
         .toString();
   }
@@ -2103,6 +2139,7 @@ class Player extends DataClass implements Insertable<Player> {
     teamId,
     defaultNumber,
     active,
+    photoUrl,
   );
   @override
   bool operator ==(Object other) =>
@@ -2115,7 +2152,8 @@ class Player extends DataClass implements Insertable<Player> {
           other.name == this.name &&
           other.teamId == this.teamId &&
           other.defaultNumber == this.defaultNumber &&
-          other.active == this.active);
+          other.active == this.active &&
+          other.photoUrl == this.photoUrl);
 }
 
 class PlayersCompanion extends UpdateCompanion<Player> {
@@ -2127,6 +2165,7 @@ class PlayersCompanion extends UpdateCompanion<Player> {
   final Value<int> teamId;
   final Value<int> defaultNumber;
   final Value<bool> active;
+  final Value<String?> photoUrl;
   final Value<int> rowid;
   const PlayersCompanion({
     this.id = const Value.absent(),
@@ -2137,6 +2176,7 @@ class PlayersCompanion extends UpdateCompanion<Player> {
     this.teamId = const Value.absent(),
     this.defaultNumber = const Value.absent(),
     this.active = const Value.absent(),
+    this.photoUrl = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   PlayersCompanion.insert({
@@ -2148,6 +2188,7 @@ class PlayersCompanion extends UpdateCompanion<Player> {
     required int teamId,
     this.defaultNumber = const Value.absent(),
     this.active = const Value.absent(),
+    this.photoUrl = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : name = Value(name),
        teamId = Value(teamId);
@@ -2160,6 +2201,7 @@ class PlayersCompanion extends UpdateCompanion<Player> {
     Expression<int>? teamId,
     Expression<int>? defaultNumber,
     Expression<bool>? active,
+    Expression<String>? photoUrl,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2171,6 +2213,7 @@ class PlayersCompanion extends UpdateCompanion<Player> {
       if (teamId != null) 'team_id': teamId,
       if (defaultNumber != null) 'default_number': defaultNumber,
       if (active != null) 'active': active,
+      if (photoUrl != null) 'photo_url': photoUrl,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2184,6 +2227,7 @@ class PlayersCompanion extends UpdateCompanion<Player> {
     Value<int>? teamId,
     Value<int>? defaultNumber,
     Value<bool>? active,
+    Value<String?>? photoUrl,
     Value<int>? rowid,
   }) {
     return PlayersCompanion(
@@ -2195,6 +2239,7 @@ class PlayersCompanion extends UpdateCompanion<Player> {
       teamId: teamId ?? this.teamId,
       defaultNumber: defaultNumber ?? this.defaultNumber,
       active: active ?? this.active,
+      photoUrl: photoUrl ?? this.photoUrl,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2226,6 +2271,9 @@ class PlayersCompanion extends UpdateCompanion<Player> {
     if (active.present) {
       map['active'] = Variable<bool>(active.value);
     }
+    if (photoUrl.present) {
+      map['photo_url'] = Variable<String>(photoUrl.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2243,6 +2291,7 @@ class PlayersCompanion extends UpdateCompanion<Player> {
           ..write('teamId: $teamId, ')
           ..write('defaultNumber: $defaultNumber, ')
           ..write('active: $active, ')
+          ..write('photoUrl: $photoUrl, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -7638,6 +7687,7 @@ typedef $$PlayersTableCreateCompanionBuilder =
       required int teamId,
       Value<int> defaultNumber,
       Value<bool> active,
+      Value<String?> photoUrl,
       Value<int> rowid,
     });
 typedef $$PlayersTableUpdateCompanionBuilder =
@@ -7650,6 +7700,7 @@ typedef $$PlayersTableUpdateCompanionBuilder =
       Value<int> teamId,
       Value<int> defaultNumber,
       Value<bool> active,
+      Value<String?> photoUrl,
       Value<int> rowid,
     });
 
@@ -7735,6 +7786,11 @@ class $$PlayersTableFilterComposer
 
   ColumnFilters<bool> get active => $composableBuilder(
     column: $table.active,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get photoUrl => $composableBuilder(
+    column: $table.photoUrl,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -7832,6 +7888,11 @@ class $$PlayersTableOrderingComposer
     column: $table.active,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get photoUrl => $composableBuilder(
+    column: $table.photoUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$PlayersTableAnnotationComposer
@@ -7865,6 +7926,9 @@ class $$PlayersTableAnnotationComposer
 
   GeneratedColumn<bool> get active =>
       $composableBuilder(column: $table.active, builder: (column) => column);
+
+  GeneratedColumn<String> get photoUrl =>
+      $composableBuilder(column: $table.photoUrl, builder: (column) => column);
 
   Expression<T> matchRostersRefs<T extends Object>(
     Expression<T> Function($$MatchRostersTableAnnotationComposer a) f,
@@ -7953,6 +8017,7 @@ class $$PlayersTableTableManager
                 Value<int> teamId = const Value.absent(),
                 Value<int> defaultNumber = const Value.absent(),
                 Value<bool> active = const Value.absent(),
+                Value<String?> photoUrl = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PlayersCompanion(
                 id: id,
@@ -7963,6 +8028,7 @@ class $$PlayersTableTableManager
                 teamId: teamId,
                 defaultNumber: defaultNumber,
                 active: active,
+                photoUrl: photoUrl,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -7975,6 +8041,7 @@ class $$PlayersTableTableManager
                 required int teamId,
                 Value<int> defaultNumber = const Value.absent(),
                 Value<bool> active = const Value.absent(),
+                Value<String?> photoUrl = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => PlayersCompanion.insert(
                 id: id,
@@ -7985,6 +8052,7 @@ class $$PlayersTableTableManager
                 teamId: teamId,
                 defaultNumber: defaultNumber,
                 active: active,
+                photoUrl: photoUrl,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

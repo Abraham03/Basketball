@@ -60,7 +60,7 @@ final tournamentDataByIdProvider = StreamProvider.family<model.CatalogData, Stri
       relationships: [], 
       venues: localVenues.map((v) => model.Venue(id: int.parse(v.id), name: v.name, address: v.address ?? '')).toList(),
       teams: localTeams,
-      players: localPlayers.map((p) => model.Player(id: int.parse(p.id), teamId: p.teamId, name: p.name, defaultNumber: p.defaultNumber)).toList(),
+      players: localPlayers.map((p) => model.Player(id: int.parse(p.id), teamId: p.teamId, name: p.name, defaultNumber: p.defaultNumber,photoUrl: p.photoUrl,)).toList(),
       officials: localOfficials,
     );
   });

@@ -150,8 +150,8 @@ class _StartersSelectionScreenState
     final playersB = await (dbBase.select(dbBase.players)..where((p) => p.teamId.equals(widget.teamB.id))).get();
 
     setState(() {
-      _orderedRosterA = playersA.map((p) => catalog.Player(id: int.tryParse(p.id) ?? -1, name: p.name, teamId: p.teamId, defaultNumber: p.defaultNumber)).toList();
-      _orderedRosterB = playersB.map((p) => catalog.Player(id: int.tryParse(p.id) ?? -1, name: p.name, teamId: p.teamId, defaultNumber: p.defaultNumber)).toList();
+      _orderedRosterA = playersA.map((p) => catalog.Player(id: int.tryParse(p.id) ?? -1, name: p.name, teamId: p.teamId, defaultNumber: p.defaultNumber, photoUrl: p.photoUrl)).toList();
+      _orderedRosterB = playersB.map((p) => catalog.Player(id: int.tryParse(p.id) ?? -1, name: p.name, teamId: p.teamId, defaultNumber: p.defaultNumber, photoUrl: p.photoUrl)).toList();
       _sortRosters();
     });
   }
@@ -349,124 +349,248 @@ class _StartersSelectionScreenState
 
 
   Widget _buildSelectionList(List<catalog.Player> roster, Set<int> selectedIds, Color themeColor, bool isTeamA) {
-  if (roster.isEmpty) return const Center(child: Text("No hay jugadores", style: TextStyle(color: Colors.white54)));
+  if (roster.isEmpty) {
+    return const Center(
+      child: Text(
+        "No hay jugadores",
+        style: TextStyle(color: Colors.white54, fontSize: 16, fontStyle: FontStyle.italic),
+      ),
+    );
+  }
 
-  return ListView.builder(
-    padding: const EdgeInsets.all(16),
+  return GridView.builder(
+    padding: const EdgeInsets.all(16), // Padding ligeramente menor
+    physics: const BouncingScrollPhysics(),
+    // ===============================================================
+    // 1. TARJETAS MÁS CHICAS
+    // ===============================================================
+    gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+      maxCrossAxisExtent: 160, // REDUCIDO DE 220 A 160 (Tarjetas más pequeñas)
+      mainAxisSpacing: 16,    // Espaciado ajustado
+      crossAxisSpacing: 16,
+      childAspectRatio: 3 / 4.1, 
+    ),
     itemCount: roster.length,
     itemBuilder: (context, index) {
       final player = roster[index];
       final isSelected = selectedIds.contains(player.id);
       final isCaptain = isTeamA ? _captainAId == player.id : _captainBId == player.id;
 
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 12.0),
-        child: InkWell(
-          onTap: () {
-            setState(() {
-              if (isSelected) {
-                selectedIds.remove(player.id);
-                if (isCaptain) {
-                  if (isTeamA) _captainAId = null; else _captainBId = null;
-                }
-              } else if (selectedIds.length < 5) {
-                selectedIds.add(player.id);
+      String? resolvedPhotoUrl;
+      if (player.photoUrl != null && player.photoUrl!.isNotEmpty) {
+        resolvedPhotoUrl = player.photoUrl!.replaceAll('../', 'https://vanball.com.mx/');
+      }
+
+      return GestureDetector(
+        onTap: () {
+          setState(() {
+            if (isSelected) {
+              selectedIds.remove(player.id);
+              if (isCaptain) {
+                if (isTeamA) _captainAId = null; else _captainBId = null;
               }
-            });
-            _syncWithProvider();
-          },
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: isSelected ? themeColor.withOpacity(0.15) : Colors.white.withOpacity(0.05),
-              border: Border.all(
-                color: isSelected ? themeColor : Colors.white10, 
-                width: isSelected ? 2 : 1
-              ),
-              borderRadius: BorderRadius.circular(16)
+            } else if (selectedIds.length < 5) {
+              selectedIds.add(player.id);
+            }
+          });
+          _syncWithProvider();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeInOut,
+          decoration: BoxDecoration(
+            color: const Color(0xFF1A1F2B), 
+            borderRadius: BorderRadius.circular(20), // Borde un poco más suave
+            border: Border.all(
+              color: isSelected ? themeColor : Colors.white12,
+              width: isSelected ? 3 : 1,
             ),
-            child: Row(
+            boxShadow: [
+              BoxShadow(
+                color: isSelected ? themeColor.withOpacity(0.4) : Colors.black38,
+                blurRadius: isSelected ? 12 : 6,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(17), 
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                // Icono de selección
-                Icon(
-                  isSelected ? Icons.check_circle : Icons.circle_outlined, 
-                  color: isSelected ? themeColor : Colors.white24,
-                  size: 20,
-                ),
-                const SizedBox(width: 16),
-                
-                // CONTENEDOR DEL NÚMERO (Resaltado)
-                Container(
-                  width: 45,
-                  alignment: Alignment.center,
-                  child: Text(
-                    player.defaultNumber.toString(),
-                    style: TextStyle(
-                      color: isSelected ? Colors.white : themeColor.withOpacity(0.8),
-                      fontSize: 30, // Número grande
-                      fontWeight: FontWeight.w900, // Peso máximo para resaltar
-                      letterSpacing: -5,
+                // FOTO DEL JUGADOR
+                resolvedPhotoUrl != null
+                    ? Image.network(
+                        resolvedPhotoUrl,
+                        fit: BoxFit.cover, 
+                        alignment: Alignment.topCenter, 
+                        loadingBuilder: (context, child, loadingProgress) {
+                          if (loadingProgress == null) return child;
+                          return Center(
+                            child: SizedBox(
+                              width: 24, height: 24,
+                              child: CircularProgressIndicator(color: themeColor.withOpacity(0.5), strokeWidth: 2),
+                            ),
+                          );
+                        },
+                        errorBuilder: (context, error, stackTrace) => _buildPlaceholderIcon(),
+                      )
+                    : _buildPlaceholderIcon(),
+
+                // DEGRADADO INFERIOR
+                Positioned.fill(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Colors.transparent,
+                          Colors.transparent,
+                          Colors.black.withOpacity(0.4),
+                          Colors.black.withOpacity(0.9),
+                        ],
+                        stops: const [0.0, 0.5, 0.7, 1.0],
+                      ),
                     ),
                   ),
                 ),
-                
-                const SizedBox(width: 12),
-                
-                // NOMBRE DEL JUGADOR Y BOTÓN DE EDICIÓN
-                Expanded(
-                  child: Row(
+
+                // ===============================================================
+                // 2. NÚMERO SIEMPRE VISIBLE CON SOMBRA FUERTE
+                // ===============================================================
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  child: Text(
+                    player.defaultNumber.toString(),
+                    style: TextStyle(
+                      fontSize: 48, // Ajustado al nuevo tamaño de tarjeta
+                      fontWeight: FontWeight.w900,
+                      color: isSelected ? Colors.white : Colors.white70, // Siempre visible
+                      letterSpacing: -3,
+                      height: 0.9,
+                      shadows: const [
+                        // Sombra oscura alrededor del número para que resalte sobre fondos blancos
+                        Shadow(offset: Offset(2, 2), blurRadius: 4.0, color: Colors.black87),
+                        Shadow(offset: Offset(-1, -1), blurRadius: 4.0, color: Colors.black87),
+                      ],
+                    ),
+                  ),
+                ),
+
+                // CHECK DE SELECCIÓN
+                if (isSelected)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Icon(Icons.check_circle, color: themeColor, size: 26),
+                  ),
+
+                // BOTONES FLOTANTES (Estrella y Editar)
+                Positioned(
+                  top: isSelected ? 42 : 8, // Se ajusta si está el check
+                  right: 8,
+                  child: Column(
                     children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              player.name, 
-                              style: TextStyle(
-                                color: isSelected ? Colors.white : Colors.white70, 
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                fontSize: 14,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            if (isCaptain) 
-                              Text(
-                                "CAPITÁN", 
-                                style: TextStyle(color: Colors.amber.shade300, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.2)
-                              ),
-                          ],
+                      GestureDetector(
+                        onTap: () {
+                          if (!isSelected) return; 
+                          setState(() { 
+                            if (isTeamA) _captainAId = player.id; else _captainBId = player.id;
+                          });
+                          _syncWithProvider();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: isCaptain ? Colors.amber : Colors.black54,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white24),
+                          ),
+                          child: Icon(
+                            isCaptain ? Icons.star : Icons.star_border, 
+                            color: isCaptain ? Colors.black87 : Colors.white70,
+                            size: 18,
+                          ),
                         ),
                       ),
-                      // Botón de Edición
-                      IconButton(
-                        icon: const Icon(Icons.edit, color: Colors.white30, size: 20),
-                        onPressed: () => _showPlayerFormDialog(isTeamA, playerToEdit: player),
+                      const SizedBox(height: 6),
+                      GestureDetector(
+                        onTap: () => _showPlayerFormDialog(isTeamA, playerToEdit: player),
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white24),
+                          ),
+                          child: const Icon(Icons.edit, color: Colors.white70, size: 16),
+                        ),
                       ),
                     ],
                   ),
                 ),
 
-                // Botón de Capitán
-                if (isSelected) 
-                  IconButton(
-                    icon: Icon(
-                      isCaptain ? Icons.star : Icons.star_border, 
-                      color: isCaptain ? Colors.amber : Colors.white24
-                    ),
-                    onPressed: () {
-                      setState(() { 
-                        if (isTeamA) _captainAId = player.id; else _captainBId = player.id;
-                      });
-                      _syncWithProvider();
-                    },
+                // NOMBRE DEL JUGADOR
+                Positioned(
+                  bottom: 12,
+                  left: 12,
+                  right: 12,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        player.name.toUpperCase(),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13, // Letra un poquito ajustada
+                          letterSpacing: 0.5,
+                          height: 1.1,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (isCaptain)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4.0),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: Colors.amber,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              "CAPITÁN",
+                              style: TextStyle(color: Colors.black, fontSize: 9, fontWeight: FontWeight.bold, letterSpacing: 1),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
+                ),
               ],
             ),
           ),
         ),
       );
     },
+  );
+}
+
+// Icono por defecto (Un poco ajustado al nuevo tamaño)
+Widget _buildPlaceholderIcon() {
+  return Container(
+    color: const Color(0xFF252A36),
+    child: Center(
+      child: Icon(
+        Icons.person,
+        color: Colors.white.withOpacity(0.1),
+        size: 80, 
+      ),
+    ),
   );
 }
 

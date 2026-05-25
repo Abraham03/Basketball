@@ -113,8 +113,7 @@ class Players extends Table with BaseTable {
   @override
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
   
-  // Opcional: Foto si la usas en la app, aunque no esté en el SQL que me pasaste
-  //TextColumn get photoPath => text().nullable()(); 
+  TextColumn get photoUrl => text().nullable()();
 }
 
 @DataClassName('Venue')

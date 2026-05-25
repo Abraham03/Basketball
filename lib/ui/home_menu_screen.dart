@@ -587,7 +587,7 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
                                   color: Colors.greenAccent,
                                   onTap: () => _uploadPendingData(),
                                 ),
-                              /*  GlassDashboardCard(
+                                GlassDashboardCard(
                                     title: "Ver SQLite Local",
                                     icon: Icons.storage,
                                     color: Colors.redAccent,
@@ -601,7 +601,7 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
                                         ),
                                       );
                                     },
-                                  ),*/
+                                  ),
                                   GlassDashboardCard(
                                     title: "Rescatar Partido",
                                     icon: Icons.bug_report,
@@ -940,6 +940,7 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
                   defaultNumber: drift.Value(p.defaultNumber),
                   active: const drift.Value(true),
                   isSynced: const drift.Value(true),
+                  photoUrl: drift.Value(p.photoUrl),
                 ),
                 mode: drift.InsertMode.insertOrReplace,
               );

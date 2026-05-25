@@ -83,12 +83,14 @@ class Player {
   final int teamId;
   final String name;
   final int defaultNumber;
+  final String? photoUrl;
 
   Player({
     required this.id,
     required this.teamId,
     required this.name,
     required this.defaultNumber,
+    this.photoUrl,
   });
 
   factory Player.fromJson(Map<String, dynamic> json) {
@@ -97,6 +99,7 @@ class Player {
       teamId: int.parse(json['team_id'].toString()),
       name: json['name'],
       defaultNumber: int.tryParse(json['default_number'].toString()) ?? 0,
+      photoUrl: json['photo_url'],
     );
   }
 }
