@@ -512,6 +512,18 @@ void _applyRestoreEvent({
       }
     }
 
+    // --- CORRECCIÓN DE SEGURIDAD: DOBLE VERIFICACIÓN DEL FIXTURE ID ---
+    String? finalFixtureId = state.fixtureId;
+    
+    // Si el estado en RAM no lo tiene, lo buscamos en la BD directamente
+    if (finalFixtureId == null || finalFixtureId.isEmpty) {
+      final matchFromDb = await (_dao.db.select(_dao.db.matches)
+          ..where((m) => m.id.equals(state.matchId)))
+          .getSingleOrNull();
+      finalFixtureId = matchFromDb?.fixtureId;
+    }
+    //
+
     final eventsList = state.scoreLog.map((e) {
       final currentStats = state.playerStats[e.playerId];
       final updatedNumber = currentStats?.playerNumber ?? e.playerNumber;
@@ -572,7 +584,7 @@ void _applyRestoreEvent({
 
     final payload = {
       "match_id": state.matchId,
-      "fixture_id": state.fixtureId,
+      "fixture_id": finalFixtureId,
       "tournament_id": state.tournamentId,
       "venue_id": state.venueId,
       "team_a_id": state.teamAId,

@@ -757,14 +757,14 @@ Future<void> _loadCreatedMatchesLocally() async {
       );
 
       try {
-        final success = await api.addManualFixture(
+        final newFixtureId = await api.addManualFixture(
           tournamentId: widget.tournamentId,
           roundOrder: _selectedRoundId,
           teamAId: teamA,
           teamBId: teamB,
         );
 
-        if (success) {
+        if (newFixtureId != null) {
           final newFixtureData = await api.fetchFixture(widget.tournamentId);
 
           if (newFixtureData.isNotEmpty && newFixtureData['rounds'] != null) {

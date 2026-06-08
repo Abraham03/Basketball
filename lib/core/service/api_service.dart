@@ -539,7 +539,7 @@ class ApiService {
     }
   }
 
-  Future<bool> addManualFixture({
+  Future<int?> addManualFixture({
     required String tournamentId,
     required int roundOrder,
     required int teamAId,
@@ -559,11 +559,14 @@ class ApiService {
 
       if (response.statusCode == 200 || response.statusCode == 201) {
         final respData = jsonDecode(response.body);
-        return respData['status'] == 'success';
+        if (respData['status'] == 'success') {
+          // Extraemos el ID numérico real que nos devolvió MySQL
+          return int.tryParse(respData['data']['fixture_id'].toString());
+        }
       }
-      return false;
+      return null;
     } catch (e) {
-      return false;
+      return null;
     }
   }
 

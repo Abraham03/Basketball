@@ -636,6 +636,7 @@ Widget _buildPlaceholderIcon() {
   Future<void> _startGame() async {
     setState(() => _isCreating = true);
     final matchDate = DateTime.now();
+    
     try {
       final dbBase = ref.read(databaseProvider);
       final dao = ref.read(matchesDaoProvider);
@@ -645,6 +646,7 @@ Widget _buildPlaceholderIcon() {
       if (existingMatch == null) {
         await dbBase.into(dbBase.matches).insert(db.MatchesCompanion.insert(
           id: drift.Value(widget.matchId),
+          fixtureId: drift.Value(widget.fixtureId),
           tournamentId: drift.Value(widget.tournamentId.toString()),
           venueId: drift.Value(widget.venueId.toString()),
           teamAName: widget.teamA.name,

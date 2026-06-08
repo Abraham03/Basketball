@@ -25,7 +25,7 @@ import 'package:drift_db_viewer/drift_db_viewer.dart';
 import 'package:share_plus/share_plus.dart';
 // <--- ESTE RECONOCE EL XFile
 import 'dart:convert';
-
+import 'package:package_info_plus/package_info_plus.dart';
 class HomeMenuScreen extends ConsumerStatefulWidget {
   const HomeMenuScreen({super.key});
 
@@ -630,6 +630,14 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
                   height: 50,
                   decoration: const BoxDecoration(color: Colors.transparent),
                 ),
+              ),
+            ),
+            const Positioned(
+              bottom: 20,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: AppVersionDisplay(),
               ),
             ),
           ],
@@ -1273,6 +1281,7 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
         }
       }
 
+      Map<String, String> fixtureMap = {};
       // SubIR FIXTURES PENDIENTES
       final pendingFixtures = await (db.select(db.fixtures)..where((tbl) => tbl.isSynced.equals(false))).get();
       for (var fixture in pendingFixtures) {
@@ -1300,25 +1309,34 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
             roundOrder = int.parse(matchRoundStr.group(0)!);
           }
           
-          bool success = false;
+          String? newRealFixtureId;
+
           if (numericId != null) {
-            success = await api.updateFixtureTeams(
+            bool success = await api.updateFixtureTeams(
               fixtureId: numericId,
               newTeamAId: int.tryParse(fixture.teamAId) ?? 0,
               newTeamBId: int.tryParse(fixture.teamBId) ?? 0,
             );
+            if (success) {
+                newRealFixtureId = fixture.id;
+                await (db.update(db.fixtures)..where((f) => f.id.equals(fixture.id))).write(const FixturesCompanion(isSynced: drift.Value(true)));
+            }
           } else {
-            success = await api.addManualFixture(
+            final realIdInt = await api.addManualFixture(
               tournamentId: fixture.tournamentId,
               roundOrder: roundOrder,
               teamAId: int.tryParse(fixture.teamAId) ?? 0,
               teamBId: int.tryParse(fixture.teamBId) ?? 0,
             );
-          }
 
-          if (success) {
-            await (db.delete(db.fixtures)..where((f) => f.id.equals(fixture.id))).go();
-            uploadedFixtures++;
+            if (realIdInt != null) {
+              newRealFixtureId = realIdInt.toString();
+            }
+          }  
+
+          if (newRealFixtureId != null) {
+             fixtureMap[fixture.id] = newRealFixtureId;
+             uploadedFixtures++;
           }
         } catch (e) {
           debugPrint("Error al subir fixture: $e");
@@ -1444,10 +1462,10 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
           continue; // Salta a procesar el SIGUIENTE partido en el ciclo "for"
         }
 
-        final fixtureRow = await (db.select(db.fixtures)..where((f) => f.matchId.equals(match.id))).getSingleOrNull();
+        String? mappedFixtureId = fixtureMap[match.fixtureId] ?? match.fixtureId;
         final matchPayload = {
           "match_id": match.id,
-          "fixture_id": fixtureRow?.id,
+          "fixture_id": mappedFixtureId,
           "tournament_id": match.tournamentId,
           "venue_id": match.venueId,
           "team_a_id": match.teamAId,
@@ -1889,6 +1907,34 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class AppVersionDisplay extends StatelessWidget {
+  const AppVersionDisplay({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<PackageInfo>(
+      future: PackageInfo.fromPlatform(),
+      builder: (context, snapshot) {
+        if (!snapshot.hasData) return const SizedBox.shrink();
+        
+        final version = snapshot.data!.version;
+        final buildNumber = snapshot.data!.buildNumber;
+        
+        return Text(
+          "Van Ball v$version (Build $buildNumber)",
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.3), // Color muy sutil
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            letterSpacing: 1.0,
+          ),
+          textAlign: TextAlign.center,
+        );
+      },
     );
   }
 }
