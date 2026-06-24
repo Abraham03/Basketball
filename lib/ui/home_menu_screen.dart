@@ -1258,10 +1258,14 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
             }
           } else {
             final realPlayerId = await api.addPlayer(player.teamId, player.name, player.defaultNumber);
+            final String realIdStr = realPlayerId.toString();
+            final String oldIdStr = player.id; // El ID negativo a reemplazar
+
             await db.transaction(() async {
+              // 1. Insertamos el jugador con su ID real
               await db.into(db.players).insert(
                     PlayersCompanion.insert(
-                      id: drift.Value(realPlayerId.toString()),
+                      id: drift.Value(realIdStr),
                       teamId: player.teamId,
                       name: player.name,
                       defaultNumber: drift.Value(player.defaultNumber),
@@ -1269,11 +1273,32 @@ class _HomeMenuScreenState extends ConsumerState<HomeMenuScreen> {
                       active: const drift.Value(true),
                     ),
                   );
-              await (db.update(db.gameEvents)..where((e) => e.playerId.equals(player.id))).write(
-                GameEventsCompanion(playerId: drift.Value(realPlayerId.toString())),
+
+              // 2. Actualizamos eventos donde el jugador fue el principal
+              await (db.update(db.gameEvents)..where((e) => e.playerId.equals(oldIdStr))).write(
+                GameEventsCompanion(playerId: drift.Value(realIdStr)),
               );
-              await (db.delete(db.players)..where((p) => p.id.equals(player.id))).go();
+
+              // 3. ACTUALIZAMOS EL ROSTER DEL PARTIDO
+              await (db.update(db.matchRosters)..where((r) => r.playerId.equals(oldIdStr))).write(
+                MatchRostersCompanion(playerId: drift.Value(realIdStr)),
+              );
+
+              // 4. Eliminamos el jugador temporal
+              await (db.delete(db.players)..where((p) => p.id.equals(oldIdStr))).go();
             });
+
+            // 5. Limpieza de los textos de sustitución (Ej. 'SUB_A_OUT_-178...' a 'SUB_A_OUT_999...')
+            final allEvents = await db.select(db.gameEvents).get();
+            for (var ev in allEvents) {
+              if (ev.type.contains(oldIdStr)) {
+                final newType = ev.type.replaceAll(oldIdStr, realIdStr);
+                await (db.update(db.gameEvents)
+                      ..where((e) => e.matchId.equals(ev.matchId) & e.type.equals(ev.type)))
+                    .write(GameEventsCompanion(type: drift.Value(newType)));
+              }
+            }
+
             uploadedPlayers++;
           }
         } catch (e) {

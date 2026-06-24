@@ -314,6 +314,45 @@ Future<void> restoreFromDatabase({
     scorekeeper: scorekeeper,
   );
 
+  // 1b. SEMBRAR JUGADORES QUE NO VIENEN EN EL ROSTER DE LA NUBE
+  //     (creados offline a mitad de partido). Están en matchRosters y en la tabla
+  //     local 'players', pero NO en rosterA/rosterB, así que initializeNewMatch
+  //     no los creó. Sin esto, un jugador offline que solo entró por cambio se pierde.
+  final seedRosters = await (_dao.db.select(_dao.db.matchRosters)
+        ..where((tbl) => tbl.matchId.equals(matchId))).get();
+
+  final seededStats = Map<String, PlayerStats>.from(state.playerStats);
+  final seededBenchA = List<String>.from(state.teamABench);
+  final seededBenchB = List<String>.from(state.teamBBench);
+
+  for (final r in seedRosters) {
+    if (seededStats.containsKey(r.playerId)) continue; // ya existe (titular o banca de nube)
+
+    final local = await (_dao.db.select(_dao.db.players)
+          ..where((p) => p.id.equals(r.playerId))).getSingleOrNull();
+
+    seededStats[r.playerId] = PlayerStats(
+      dbId: int.tryParse(r.playerId) ?? 0,
+      playerName: local?.name ?? "Jugador ${r.jerseyNumber}",
+      playerNumber: r.jerseyNumber.toString(),
+      isStarter: false,
+      isOnCourt: false,
+      hasPlayed: false,
+    );
+
+    if (r.teamSide == 'A') {
+      if (!seededBenchA.contains(r.playerId)) seededBenchA.add(r.playerId);
+    } else {
+      if (!seededBenchB.contains(r.playerId)) seededBenchB.add(r.playerId);
+    }
+  }
+
+  state = state.copyWith(
+    playerStats: seededStats,
+    teamABench: seededBenchA,
+    teamBBench: seededBenchB,
+  );
+
   // 2. RECUPERAR CAPITANES Y MARCAR "HAS PLAYED"
   final dbRosters = await (_dao.db.select(_dao.db.matchRosters)
         ..where((tbl) => tbl.matchId.equals(matchId))).get();
@@ -330,6 +369,34 @@ Future<void> restoreFromDatabase({
   }
   state = state.copyWith(playerStats: statsWithCaptains);
 
+  // 2b. RESTAURAR TITULARES desde la columna isStarter de matchRosters.
+  final starterStats = Map<String, PlayerStats>.from(state.playerStats);
+  final courtA = List<String>.from(state.teamAOnCourt);
+  final benchA = List<String>.from(state.teamABench);
+  final courtB = List<String>.from(state.teamBOnCourt);
+  final benchB = List<String>.from(state.teamBBench);
+
+  for (final r in dbRosters) {           // dbRosters ya se consultó en el paso 2
+    if (!r.isStarter) continue;
+    if (starterStats.containsKey(r.playerId)) {
+      starterStats[r.playerId] = starterStats[r.playerId]!
+          .copyWith(isStarter: true, isOnCourt: true, hasPlayed: true);
+    }
+    if (r.teamSide == 'A') {
+      benchA.remove(r.playerId);
+      if (!courtA.contains(r.playerId)) courtA.add(r.playerId);
+    } else {
+      benchB.remove(r.playerId);
+      if (!courtB.contains(r.playerId)) courtB.add(r.playerId);
+    }
+  }
+
+  state = state.copyWith(
+    playerStats: starterStats,
+    teamAOnCourt: courtA, teamABench: benchA,
+    teamBOnCourt: courtB, teamBBench: benchB,
+  );
+
   // 3. PROCESAR EVENTOS (Aquí es donde los jugadores "suben" a cancha si hubo cambios o puntos)
   final events = await (_dao.db.select(_dao.db.gameEvents)
         ..where((tbl) => tbl.matchId.equals(matchId))
@@ -338,6 +405,37 @@ Future<void> restoreFromDatabase({
 
   // 4. Procesar eventos acumulativamente
     for (var event in events) {
+
+      // --- REPLAY DE CAMBIOS (SUB): el ID vive en 'type', no en playerId ---
+      // Reconstruye cancha/banca y marca "entró a jugar" al jugador entrante.
+      if (event.type.startsWith('SUB_')) {
+        final m = RegExp(r'^SUB_([AB])_OUT_(.+?)_IN_(.+)$').firstMatch(event.type);
+        if (m != null) {
+          _applyRestoreSub(
+            teamId: m.group(1)!,
+            outId: m.group(2)!,
+            inId: m.group(3)!,
+            period: event.period,
+          );
+        }
+        continue;
+      }
+
+      // reconstruye las listas teamATimeouts1/2/OT (y B) y termina la
+      // iteración con 'continue' para que no caiga en la lógica de abajo.
+      if (event.type.contains('TIMEOUT')) {
+        final toTeam = event.type.endsWith('_B') ? 'B' : 'A';
+        _applyRestoreTimeout(toTeam, event.period, event.clockTime);
+        continue;
+      }
+
+      // --- POSESIÓN: el último evento POSS_ define la flecha actual ---
+      if (event.type.startsWith('POSS_')) {
+        final p = event.type.substring(5); // 'A', 'B' o 'NONE'
+        state = state.copyWith(possession: p == 'NONE' ? '' : p);
+        continue;
+      }
+
       String teamId = 'A';
       String? pName;
       String pNumber = "00";
@@ -388,8 +486,55 @@ Future<void> restoreFromDatabase({
         clockTime: event.clockTime,
       );
     }
+
+    // 5. RESTAURAR RELOJ Y PERIODO desde el último evento registrado.
+  if (events.isNotEmpty) {
+    final last = events.last;
+    final parts = last.clockTime.split(':');
+    if (parts.length == 2) {
+      final mm = int.tryParse(parts[0].trim()) ?? 10;
+      final ss = int.tryParse(parts[1].trim()) ?? 0;
+      state = state.copyWith(
+        timeLeft: Duration(minutes: mm, seconds: ss),
+        currentPeriod: last.period,
+        isRunning: false,
+      );
+    }
+  }
 }
 
+// Reconstruye un tiempo muerto durante el restore, respetando los topes por
+// sección (2 en cuartos 1-2, 3 en cuartos 3-4, 3 en extras). El marcador del
+// minuto se deriva del reloj guardado del evento (clockTime, ej. "04:59" -> "4").
+// Nota: el "X" de quema automática en clutch no se reconstruye (depende del reloj
+// en vivo, no de un evento), por lo que es una aproximación fiel a lo registrado.
+void _applyRestoreTimeout(String teamId, int period, String clockTime) {
+  String minStr = clockTime.split(':').first.trim();
+  if (minStr.startsWith('0') && minStr.length > 1) minStr = minStr.substring(1);
+  if (minStr.isEmpty) minStr = "0";
+
+  if (period <= 2) {
+    final list = List<String>.from(teamId == 'A' ? state.teamATimeouts1 : state.teamBTimeouts1);
+    if (list.length < 2) list.add(minStr);
+    state = teamId == 'A'
+        ? state.copyWith(teamATimeouts1: list)
+        : state.copyWith(teamBTimeouts1: list);
+  } else if (period == 3 || period == 4) {
+    final list = List<String>.from(teamId == 'A' ? state.teamATimeouts2 : state.teamBTimeouts2);
+    if (list.length < 3) list.add(minStr);
+    state = teamId == 'A'
+        ? state.copyWith(teamATimeouts2: list)
+        : state.copyWith(teamBTimeouts2: list);
+  } else {
+    final list = List<String>.from(teamId == 'A' ? state.teamAOTTimeouts : state.teamBOTTimeouts);
+    if (list.length < 3) list.add(minStr);
+    state = teamId == 'A'
+        ? state.copyWith(teamAOTTimeouts: list)
+        : state.copyWith(teamBOTTimeouts: list);
+  }
+}
+
+// Método auxiliar necesario para el restore
 // Método auxiliar necesario para el restore
 void _applyRestoreEvent({
   required String teamId,
@@ -409,28 +554,31 @@ void _applyRestoreEvent({
     playerName: playerName,
     playerNumber: pNumber,
   );
-  
+
   final newPlayerStatsMap = Map<String, PlayerStats>.from(state.playerStats);
 
-  List<String> newFoulDetails = List.from(currentStats.foulDetails);
-  if (fouls > 0) {
-    newFoulDetails.add(type);
-  }
+  // Solo tocamos estadísticas en eventos REALES de punto o falta de un jugador.
+  // Coach (C_x), Banca (B_x) y TIMEOUT no son jugadores y no deben crear entradas.
+  // CLAVE POR ID (playerId), nunca por nombre: así coincide con cancha/banca y el PDF.
+  if (points > 0 || fouls > 0) {
+    List<String> newFoulDetails = List.from(currentStats.foulDetails);
+    if (fouls > 0) newFoulDetails.add(type);
 
-  newPlayerStatsMap[playerName] = currentStats.copyWith(
-    points: currentStats.points + points,
-    fouls: currentStats.fouls + fouls,
-    foulDetails: newFoulDetails,
-    hasPlayed: true,
-  );
+    newPlayerStatsMap[playerId] = currentStats.copyWith(
+      points: currentStats.points + points,
+      fouls: currentStats.fouls + fouls,
+      foulDetails: newFoulDetails,
+      hasPlayed: true,
+    );
+  }
 
   int newScoreA = state.scoreA + (teamId == 'A' ? points : 0);
   int newScoreB = state.scoreB + (teamId == 'B' ? points : 0);
 
   final newScoreLog = List<ScoreEvent>.from(state.scoreLog);
   newScoreLog.add(ScoreEvent(
-    period: period, teamId: teamId, 
-    playerId: playerId, 
+    period: period, teamId: teamId,
+    playerId: playerId,
     dbPlayerId: dbPlayerId,
     playerNumber: pNumber, points: points, scoreAfter: teamId == 'A' ? newScoreA : newScoreB, type: type,
   ));
@@ -449,6 +597,59 @@ void _applyRestoreEvent({
     periodScores: newPeriodScores,
     currentPeriod: period,
   );
+}
+
+
+// Re-aplica un cambio durante el restore: mueve jugadores entre cancha/banca,
+// marca "entró a jugar" y reinyecta un evento 'SUB' limpio en el scoreLog
+// (mismo formato que usa la app en vivo, para que el undo siga funcionando).
+void _applyRestoreSub({
+  required String teamId,
+  required String outId,
+  required String inId,
+  required int period,
+}) {
+  final newStats = Map<String, PlayerStats>.from(state.playerStats);
+  if (newStats.containsKey(outId)) {
+    newStats[outId] = newStats[outId]!.copyWith(isOnCourt: false, hasPlayed: true);
+  }
+  if (newStats.containsKey(inId)) {
+    newStats[inId] = newStats[inId]!.copyWith(isOnCourt: true, hasPlayed: true);
+  }
+
+  final court = List<String>.from(teamId == 'A' ? state.teamAOnCourt : state.teamBOnCourt);
+  final bench = List<String>.from(teamId == 'A' ? state.teamABench : state.teamBBench);
+  court.remove(outId);
+  if (!bench.contains(outId)) bench.add(outId);
+  bench.remove(inId);
+  if (!court.contains(inId)) court.add(inId);
+
+  final newLog = List<ScoreEvent>.from(state.scoreLog)
+    ..add(ScoreEvent(
+      period: period,
+      teamId: teamId,
+      playerId: outId,    // quién salió
+      playerNumber: inId, // quién entró (mismo "hack" que la app en vivo)
+      points: 0,
+      scoreAfter: 0,
+      type: 'SUB',
+    ));
+
+  if (teamId == 'A') {
+    state = state.copyWith(
+      playerStats: newStats,
+      teamAOnCourt: court,
+      teamABench: bench,
+      scoreLog: newLog,
+    );
+  } else {
+    state = state.copyWith(
+      playerStats: newStats,
+      teamBOnCourt: court,
+      teamBBench: bench,
+      scoreLog: newLog,
+    );
+  }
 }
 
   void setObservaciones(String text) {
@@ -527,9 +728,9 @@ void _applyRestoreEvent({
     final eventsList = state.scoreLog.map((e) {
       final currentStats = state.playerStats[e.playerId];
       final updatedNumber = currentStats?.playerNumber ?? e.playerNumber;
-      String? parsedPlayerId = (e.dbPlayerId == 0 || e.dbPlayerId == -1)
-          ? null
-          : e.dbPlayerId.toString();
+      String? parsedPlayerId = (e.dbPlayerId <= 0)
+        ? null
+        : e.dbPlayerId.toString();
 
       // OBTENEMOS EL NOMBRE REAL DEL JUGADOR
       // Si currentStats existe, usamos su playerName (ej. "ABRAHAM CHVEZ")
@@ -554,7 +755,9 @@ void _applyRestoreEvent({
       _dao.db.matchRosters,
     )..where((r) => r.matchId.equals(state.matchId))).get();
 
-    final rostersList = rosterRows.map((r) {
+    final rostersList = rosterRows
+    .where((r) => (int.tryParse(r.playerId) ?? 0) > 0)
+    .map((r) {
       final pStats = state.playerStats.values
           .where((p) => p.dbId.toString() == r.playerId)
           .firstOrNull;
@@ -891,11 +1094,10 @@ void _applyRestoreEvent({
 
   void setPossession(String team) {
     _saveToHistory();
-    if (state.possession == team) {
-      state = state.copyWith(possession: '');
-    } else {
-      state = state.copyWith(possession: team);
-    }
+    final String newPossession = (state.possession == team) ? '' : team;
+    state = state.copyWith(possession: newPossession);
+    // Persistimos la posesión como evento, para poder restaurarla al reanudar.
+    _logEventToDb(null, 0, 0, newPossession.isEmpty ? 'POSS_NONE' : 'POSS_$newPossession');
   }
 
   void initMatch(String matchId) {}

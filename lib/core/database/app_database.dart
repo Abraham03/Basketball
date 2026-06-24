@@ -31,7 +31,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase._internal() : super(_openConnection());
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   // Migraciones: Aquí manejarás cambios futuros de esquema
   @override
@@ -41,7 +41,7 @@ class AppDatabase extends _$AppDatabase {
     },
     onUpgrade: (Migrator m, int from, int to) async {
       // Ejemplo: si en la v2 agregas una columna
-      // if (from < 2) await m.addColumn(matches, matches.newColumn);
+       if (from < 2) await m.addColumn(matchRosters, matchRosters.isStarter);
     },
   );
 }

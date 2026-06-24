@@ -158,10 +158,10 @@ class MatchesDao extends DatabaseAccessor<AppDatabase> with _$MatchesDaoMixin {
     }
   }
 
-  // =========================================================================
+   // =========================================================================
   // --- RECONCILIACIÓN OFFLINE-FIRST ---
   // =========================================================================
-
+ 
   /// Intercambia el ID temporal (negativo) por el ID real de la nube.
   /// Utiliza la estrategia Insertar -> Revincular -> Eliminar para evitar 
   /// violaciones de llaves foráneas (Foreign Key Constraints) en SQLite.
@@ -185,7 +185,7 @@ class MatchesDao extends DatabaseAccessor<AppDatabase> with _$MatchesDaoMixin {
             mode: InsertMode.insertOrReplace,
           );
         }
-
+ 
         // 3. Revincular (Actualizar) todas las tablas hijas para que apunten al ID real
         await (update(matchRosters)..where((t) => t.playerId.equals(oldTempId))).write(
           MatchRostersCompanion(playerId: Value(newRealId)),
@@ -194,7 +194,19 @@ class MatchesDao extends DatabaseAccessor<AppDatabase> with _$MatchesDaoMixin {
         await (update(gameEvents)..where((t) => t.playerId.equals(oldTempId))).write(
           GameEventsCompanion(playerId: Value(newRealId)),
         );
-
+ 
+        // 3b. Revincular los IDs incrustados en el TEXTO del evento de cambio (SUB).
+        //     Formato: 'SUB_A_OUT_<id>_IN_<id>'. El ID del SUB no vive en playerId
+        //     (que es null), solo en 'type', por lo que el paso 3 no lo alcanzaba.
+        final subEvents = await (select(gameEvents)
+              ..where((e) => e.type.like('%$oldTempId%')))
+            .get();
+        for (final ev in subEvents) {
+          await (update(gameEvents)..where((e) => e.id.equals(ev.id))).write(
+            GameEventsCompanion(type: Value(ev.type.replaceAll(oldTempId, newRealId))),
+          );
+        }
+ 
         // 4. Eliminar el jugador temporal original (ya no tiene hijos dependientes)
         if (oldPlayer != null) {
           await (db.delete(db.players)..where((p) => p.id.equals(oldTempId))).go();

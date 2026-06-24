@@ -2417,6 +2417,21 @@ class $MatchRostersTable extends MatchRosters
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _isStarterMeta = const VerificationMeta(
+    'isStarter',
+  );
+  @override
+  late final GeneratedColumn<bool> isStarter = GeneratedColumn<bool>(
+    'is_starter',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_starter" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -2428,6 +2443,7 @@ class $MatchRostersTable extends MatchRosters
     teamSide,
     jerseyNumber,
     isCaptain,
+    isStarter,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -2503,6 +2519,12 @@ class $MatchRostersTable extends MatchRosters
         isCaptain.isAcceptableOrUnknown(data['is_captain']!, _isCaptainMeta),
       );
     }
+    if (data.containsKey('is_starter')) {
+      context.handle(
+        _isStarterMeta,
+        isStarter.isAcceptableOrUnknown(data['is_starter']!, _isStarterMeta),
+      );
+    }
     return context;
   }
 
@@ -2552,6 +2574,10 @@ class $MatchRostersTable extends MatchRosters
         DriftSqlType.bool,
         data['${effectivePrefix}is_captain'],
       )!,
+      isStarter: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_starter'],
+      )!,
     );
   }
 
@@ -2571,6 +2597,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
   final String teamSide;
   final int jerseyNumber;
   final bool isCaptain;
+  final bool isStarter;
   const RosterEntry({
     required this.id,
     required this.createdAt,
@@ -2581,6 +2608,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
     required this.teamSide,
     required this.jerseyNumber,
     required this.isCaptain,
+    required this.isStarter,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -2596,6 +2624,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
     map['team_side'] = Variable<String>(teamSide);
     map['jersey_number'] = Variable<int>(jerseyNumber);
     map['is_captain'] = Variable<bool>(isCaptain);
+    map['is_starter'] = Variable<bool>(isStarter);
     return map;
   }
 
@@ -2612,6 +2641,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
       teamSide: Value(teamSide),
       jerseyNumber: Value(jerseyNumber),
       isCaptain: Value(isCaptain),
+      isStarter: Value(isStarter),
     );
   }
 
@@ -2630,6 +2660,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
       teamSide: serializer.fromJson<String>(json['teamSide']),
       jerseyNumber: serializer.fromJson<int>(json['jerseyNumber']),
       isCaptain: serializer.fromJson<bool>(json['isCaptain']),
+      isStarter: serializer.fromJson<bool>(json['isStarter']),
     );
   }
   @override
@@ -2645,6 +2676,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
       'teamSide': serializer.toJson<String>(teamSide),
       'jerseyNumber': serializer.toJson<int>(jerseyNumber),
       'isCaptain': serializer.toJson<bool>(isCaptain),
+      'isStarter': serializer.toJson<bool>(isStarter),
     };
   }
 
@@ -2658,6 +2690,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
     String? teamSide,
     int? jerseyNumber,
     bool? isCaptain,
+    bool? isStarter,
   }) => RosterEntry(
     id: id ?? this.id,
     createdAt: createdAt ?? this.createdAt,
@@ -2668,6 +2701,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
     teamSide: teamSide ?? this.teamSide,
     jerseyNumber: jerseyNumber ?? this.jerseyNumber,
     isCaptain: isCaptain ?? this.isCaptain,
+    isStarter: isStarter ?? this.isStarter,
   );
   RosterEntry copyWithCompanion(MatchRostersCompanion data) {
     return RosterEntry(
@@ -2682,6 +2716,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
           ? data.jerseyNumber.value
           : this.jerseyNumber,
       isCaptain: data.isCaptain.present ? data.isCaptain.value : this.isCaptain,
+      isStarter: data.isStarter.present ? data.isStarter.value : this.isStarter,
     );
   }
 
@@ -2696,7 +2731,8 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
           ..write('playerId: $playerId, ')
           ..write('teamSide: $teamSide, ')
           ..write('jerseyNumber: $jerseyNumber, ')
-          ..write('isCaptain: $isCaptain')
+          ..write('isCaptain: $isCaptain, ')
+          ..write('isStarter: $isStarter')
           ..write(')'))
         .toString();
   }
@@ -2712,6 +2748,7 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
     teamSide,
     jerseyNumber,
     isCaptain,
+    isStarter,
   );
   @override
   bool operator ==(Object other) =>
@@ -2725,7 +2762,8 @@ class RosterEntry extends DataClass implements Insertable<RosterEntry> {
           other.playerId == this.playerId &&
           other.teamSide == this.teamSide &&
           other.jerseyNumber == this.jerseyNumber &&
-          other.isCaptain == this.isCaptain);
+          other.isCaptain == this.isCaptain &&
+          other.isStarter == this.isStarter);
 }
 
 class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
@@ -2738,6 +2776,7 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
   final Value<String> teamSide;
   final Value<int> jerseyNumber;
   final Value<bool> isCaptain;
+  final Value<bool> isStarter;
   final Value<int> rowid;
   const MatchRostersCompanion({
     this.id = const Value.absent(),
@@ -2749,6 +2788,7 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
     this.teamSide = const Value.absent(),
     this.jerseyNumber = const Value.absent(),
     this.isCaptain = const Value.absent(),
+    this.isStarter = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   MatchRostersCompanion.insert({
@@ -2761,6 +2801,7 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
     required String teamSide,
     required int jerseyNumber,
     this.isCaptain = const Value.absent(),
+    this.isStarter = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : matchId = Value(matchId),
        playerId = Value(playerId),
@@ -2776,6 +2817,7 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
     Expression<String>? teamSide,
     Expression<int>? jerseyNumber,
     Expression<bool>? isCaptain,
+    Expression<bool>? isStarter,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -2788,6 +2830,7 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
       if (teamSide != null) 'team_side': teamSide,
       if (jerseyNumber != null) 'jersey_number': jerseyNumber,
       if (isCaptain != null) 'is_captain': isCaptain,
+      if (isStarter != null) 'is_starter': isStarter,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -2802,6 +2845,7 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
     Value<String>? teamSide,
     Value<int>? jerseyNumber,
     Value<bool>? isCaptain,
+    Value<bool>? isStarter,
     Value<int>? rowid,
   }) {
     return MatchRostersCompanion(
@@ -2814,6 +2858,7 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
       teamSide: teamSide ?? this.teamSide,
       jerseyNumber: jerseyNumber ?? this.jerseyNumber,
       isCaptain: isCaptain ?? this.isCaptain,
+      isStarter: isStarter ?? this.isStarter,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -2848,6 +2893,9 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
     if (isCaptain.present) {
       map['is_captain'] = Variable<bool>(isCaptain.value);
     }
+    if (isStarter.present) {
+      map['is_starter'] = Variable<bool>(isStarter.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -2866,6 +2914,7 @@ class MatchRostersCompanion extends UpdateCompanion<RosterEntry> {
           ..write('teamSide: $teamSide, ')
           ..write('jerseyNumber: $jerseyNumber, ')
           ..write('isCaptain: $isCaptain, ')
+          ..write('isStarter: $isStarter, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -8149,6 +8198,7 @@ typedef $$MatchRostersTableCreateCompanionBuilder =
       required String teamSide,
       required int jerseyNumber,
       Value<bool> isCaptain,
+      Value<bool> isStarter,
       Value<int> rowid,
     });
 typedef $$MatchRostersTableUpdateCompanionBuilder =
@@ -8162,6 +8212,7 @@ typedef $$MatchRostersTableUpdateCompanionBuilder =
       Value<String> teamSide,
       Value<int> jerseyNumber,
       Value<bool> isCaptain,
+      Value<bool> isStarter,
       Value<int> rowid,
     });
 
@@ -8249,6 +8300,11 @@ class $$MatchRostersTableFilterComposer
 
   ColumnFilters<bool> get isCaptain => $composableBuilder(
     column: $table.isCaptain,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isStarter => $composableBuilder(
+    column: $table.isStarter,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -8343,6 +8399,11 @@ class $$MatchRostersTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get isStarter => $composableBuilder(
+    column: $table.isStarter,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$MatchesTableOrderingComposer get matchId {
     final $$MatchesTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -8421,6 +8482,9 @@ class $$MatchRostersTableAnnotationComposer
 
   GeneratedColumn<bool> get isCaptain =>
       $composableBuilder(column: $table.isCaptain, builder: (column) => column);
+
+  GeneratedColumn<bool> get isStarter =>
+      $composableBuilder(column: $table.isStarter, builder: (column) => column);
 
   $$MatchesTableAnnotationComposer get matchId {
     final $$MatchesTableAnnotationComposer composer = $composerBuilder(
@@ -8506,6 +8570,7 @@ class $$MatchRostersTableTableManager
                 Value<String> teamSide = const Value.absent(),
                 Value<int> jerseyNumber = const Value.absent(),
                 Value<bool> isCaptain = const Value.absent(),
+                Value<bool> isStarter = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MatchRostersCompanion(
                 id: id,
@@ -8517,6 +8582,7 @@ class $$MatchRostersTableTableManager
                 teamSide: teamSide,
                 jerseyNumber: jerseyNumber,
                 isCaptain: isCaptain,
+                isStarter: isStarter,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -8530,6 +8596,7 @@ class $$MatchRostersTableTableManager
                 required String teamSide,
                 required int jerseyNumber,
                 Value<bool> isCaptain = const Value.absent(),
+                Value<bool> isStarter = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => MatchRostersCompanion.insert(
                 id: id,
@@ -8541,6 +8608,7 @@ class $$MatchRostersTableTableManager
                 teamSide: teamSide,
                 jerseyNumber: jerseyNumber,
                 isCaptain: isCaptain,
+                isStarter: isStarter,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

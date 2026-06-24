@@ -1034,7 +1034,16 @@ class PdfGenerator {
 
 
         // Filtramos las faltas exactas de este jugador desde el historial
-        final playerFoulEvents = scoreLog.where((e) => e.playerId == playerKey && e.points == 0).toList();
+        //final playerFoulEvents = scoreLog.where((e) => e.playerId == playerKey && e.points == 0).toList();
+
+        // Solo son faltas reales los códigos cortos (P, P1, T1, U, D, ...) o los que contienen 'FOUL'.
+        final playerFoulEvents = scoreLog.where((e) =>
+          e.playerId == playerKey &&
+          e.points == 0 &&
+          e.type != 'SUB' &&
+          !e.type.contains('TIMEOUT') &&
+          (e.type.contains('FOUL') || e.type.length <= 2)
+        ).toList();
 
         // Dorsal
         widgets.add(_drawText(dorsal, x: startXNum, y: currentY, fontSize: 10, color: PdfColors.blue900));
@@ -1311,12 +1320,26 @@ class PdfGenerator {
   static int _countTeamFouls(MatchState state, String teamId, int period) {
     return state.scoreLog.where((event) {
       bool isMatch = event.teamId == teamId && event.period == period;
+      // Asegurarnos de que tenga 0 puntos, pero que NO sea falta de Coach (C) ni Banca (B),
+      // ni un cambio (SUB) ni un tiempo muerto (TIMEOUT), que también tienen points == 0.
+      bool isFoul = event.points == 0 &&
+          event.type != 'C' &&
+          event.type != 'B' &&
+          event.type != 'SUB' &&
+          !event.type.contains('TIMEOUT');
+      return isMatch && isFoul;
+    }).length;
+  }
+/*
+  static int _countTeamFouls(MatchState state, String teamId, int period) {
+    return state.scoreLog.where((event) {
+      bool isMatch = event.teamId == teamId && event.period == period;
       // Asegurarnos de que tenga 0 puntos, pero que NO sea falta de Coach (C) ni Banca (B)
       bool isFoul = event.points == 0 && event.type != 'C' && event.type != 'B';
       return isMatch && isFoul;
     }).length;
   }
-
+*/
   static pw.Widget _drawStarterMark({required double x, required double y}) {
     return pw.Positioned(
       left: x - 1,

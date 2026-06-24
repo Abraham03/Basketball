@@ -708,10 +708,24 @@ Widget _buildPlaceholderIcon() {
   Future<void> _saveRostersToDb(dynamic dao, db.AppDatabase dbBase) async {
     List<db.MatchRostersCompanion> entries = [];
     for (var p in _orderedRosterA) {
-      entries.add(db.MatchRostersCompanion.insert(matchId: widget.matchId, playerId: p.id.toString(), teamSide: 'A', jerseyNumber: p.defaultNumber, isCaptain: drift.Value(p.id == _captainAId)));
+      entries.add(db.MatchRostersCompanion.insert(
+        matchId: widget.matchId, 
+        playerId: p.id.toString(), 
+        teamSide: 'A', 
+        jerseyNumber: p.defaultNumber, 
+        isCaptain: drift.Value(p.id == _captainAId),
+        isStarter: drift.Value(_startersA.contains(p.id)),
+        ));
     }
     for (var p in _orderedRosterB) {
-      entries.add(db.MatchRostersCompanion.insert(matchId: widget.matchId, playerId: p.id.toString(), teamSide: 'B', jerseyNumber: p.defaultNumber, isCaptain: drift.Value(p.id == _captainBId)));
+      entries.add(db.MatchRostersCompanion.insert(
+        matchId: widget.matchId, 
+        playerId: p.id.toString(), 
+        teamSide: 'B', 
+        jerseyNumber: p.defaultNumber, 
+        isCaptain: drift.Value(p.id == _captainBId),
+        isStarter: drift.Value(_startersB.contains(p.id)),
+        ));
     }
     await dao.addRosterToMatch(widget.matchId, entries);
   }

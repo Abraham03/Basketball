@@ -136,8 +136,10 @@ class MatchRosters extends Table with BaseTable {
   TextColumn get teamSide => text()(); // 'A' o 'B'
   IntColumn get jerseyNumber => integer()(); // El número de HOY
   BoolColumn get isCaptain => boolean().withDefault(const Constant(false))();
+  BoolColumn get isStarter => boolean().withDefault(const Constant(false))();
   @override
   BoolColumn get isSynced => boolean().withDefault(const Constant(false))();
+
 
   // Índice para búsquedas rápidas: "Dame el roster del partido X"
   @override
